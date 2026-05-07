@@ -29,7 +29,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "arm_math.h"
+#include <math.h>
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -39,7 +41,12 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define BLOCK_SIZE 32
+#define NUM_TAPS 29
+#define ENABLE_BOOT_LOG 0
+#define RUN_FIR_KNOWN_SIGNAL_TEST 0
+#define TEST_FS_HZ 100.0f
+#define TEST_PI 3.14159265358979323846f
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -50,6 +57,43 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+#if RUN_FIR_KNOWN_SIGNAL_TEST
+static float32_t firState[BLOCK_SIZE + NUM_TAPS - 1];
+static float32_t testInput[BLOCK_SIZE];
+static float32_t testOutput[BLOCK_SIZE];
+
+static const float32_t firCoeffs[NUM_TAPS] = {
+  0.001066400f,
+  0.002126086f,
+  0.003159338f,
+  0.003059846f,
+  0.000000000f,
+  -0.007058660f,
+  -0.016518593f,
+  -0.023293856f,
+  -0.019979518f,
+  0.000000000f,
+  0.038574588f,
+  0.090551233f,
+  0.144100964f,
+  0.184467614f,
+  0.199489118f,
+  0.184467614f,
+  0.144100964f,
+  0.090551233f,
+  0.038574588f,
+  0.000000000f,
+  -0.019979518f,
+  -0.023293856f,
+  -0.016518593f,
+  -0.007058660f,
+  0.000000000f,
+  0.003059846f,
+  0.003159338f,
+  0.002126086f,
+  0.001066400f
+};
+#endif
 
 /* USER CODE END PV */
 
@@ -57,6 +101,14 @@
 void SystemClock_Config(void);
 void MX_FREERTOS_Init(void);
 /* USER CODE BEGIN PFP */
+#if ENABLE_BOOT_LOG
+static void EarlyUartWriteString(const char *text);
+#endif
+#if RUN_FIR_KNOWN_SIGNAL_TEST
+static void RunFirKnownSignalTest(void);
+static int FormatFloat6(char *text, uint32_t textSize, float32_t value);
+static void UartWriteString(const char *text);
+#endif
 
 /* USER CODE END PFP */
 
@@ -102,6 +154,12 @@ int main(void)
   MX_USART3_UART_Init();
   MX_USB_OTG_FS_PCD_Init();
   /* USER CODE BEGIN 2 */
+#if ENABLE_BOOT_LOG
+  EarlyUartWriteString("boot: uart ok, starting rtos\r\n");
+#endif
+#if RUN_FIR_KNOWN_SIGNAL_TEST
+  RunFirKnownSignalTest();
+#endif
 
   /* USER CODE END 2 */
 
@@ -186,6 +244,80 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+#if ENABLE_BOOT_LOG
+static void EarlyUartWriteString(const char *text)
+{
+  uint16_t len = 0;
+
+  while (text[len] != '\0')
+  {
+    len++;
+  }
+
+  HAL_UART_Transmit(&huart1, (uint8_t *)text, len, 1000U);
+}
+#endif
+
+#if RUN_FIR_KNOWN_SIGNAL_TEST
+static void RunFirKnownSignalTest(void)
+{
+  arm_fir_instance_f32 fir;
+  char line[96];
+
+  for (uint32_t n = 0; n < BLOCK_SIZE; n++)
+  {
+    const float32_t t = (float32_t)n / TEST_FS_HZ;
+    testInput[n] = sinf(2.0f * TEST_PI * 5.0f * t)
+                 + (0.5f * sinf(2.0f * TEST_PI * 50.0f * t));
+  }
+
+  arm_fir_init_f32(&fir, NUM_TAPS, (float32_t *)firCoeffs, firState, BLOCK_SIZE);
+  arm_fir_f32(&fir, testInput, testOutput, BLOCK_SIZE);
+
+  UartWriteString("n,input,filtered\r\n");
+  for (uint32_t n = 0; n < BLOCK_SIZE; n++)
+  {
+    int len = snprintf(line, sizeof(line), "%lu,", (unsigned long)n);
+    len += FormatFloat6(&line[len], (uint32_t)(sizeof(line) - (uint32_t)len), testInput[n]);
+    len += snprintf(&line[len], sizeof(line) - (uint32_t)len, ",");
+    len += FormatFloat6(&line[len], (uint32_t)(sizeof(line) - (uint32_t)len), testOutput[n]);
+    len += snprintf(&line[len], sizeof(line) - (uint32_t)len, "\r\n");
+    if (len > 0)
+    {
+      HAL_UART_Transmit(&huart1, (uint8_t *)line, (uint16_t)len, HAL_MAX_DELAY);
+    }
+  }
+}
+
+static int FormatFloat6(char *text, uint32_t textSize, float32_t value)
+{
+  int32_t scaled = (int32_t)((value * 1000000.0f) + ((value >= 0.0f) ? 0.5f : -0.5f));
+  const char *sign = "";
+
+  if (scaled < 0)
+  {
+    sign = "-";
+    scaled = -scaled;
+  }
+
+  return snprintf(text, textSize, "%s%ld.%06lu",
+                  sign,
+                  (long)(scaled / 1000000),
+                  (unsigned long)(scaled % 1000000));
+}
+
+static void UartWriteString(const char *text)
+{
+  uint16_t len = 0;
+
+  while (text[len] != '\0')
+  {
+    len++;
+  }
+
+  HAL_UART_Transmit(&huart1, (uint8_t *)text, len, HAL_MAX_DELAY);
+}
+#endif
 
 /* USER CODE END 4 */
 
